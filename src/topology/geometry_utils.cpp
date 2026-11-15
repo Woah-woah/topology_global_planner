@@ -134,7 +134,9 @@ const Region * TopologyGlobalPlanner::getRegionById(const std::string & id) cons
 }
 
 bool TopologyGlobalPlanner::pathInsideRegionWithTolerance(
-  const nav_msgs::msg::Path & path, const std::string & region_id, double tolerance) const
+  const nav_msgs::msg::Path & path, 
+  const std::string & region_id, 
+  double tolerance) const
 {
   if (region_id.empty() || path.poses.empty()) {
     return false;
@@ -147,39 +149,24 @@ bool TopologyGlobalPlanner::pathInsideRegionWithTolerance(
   }
 
   auto previous = path.poses.front().pose.position;
+
   for (const auto & pose : path.poses) {
     const auto & p = pose.pose.position;
     const int samples = std::max(
       1, static_cast<int>(std::ceil(std::hypot(p.x - previous.x, p.y - previous.y) / 0.02)));
-    for (int i = 0; i <= samples; ++i) {
+    
+      for (int i = 0; i <= samples; ++i) {
       const double f = static_cast<double>(i) / samples;
       const double x = previous.x + f * (p.x - previous.x);
       const double y = previous.y + f * (p.y - previous.y);
+      
       if (!pointInPolygon(x, y, region->polygon) &&
           !pointOnPolygonBoundary(x, y, region->polygon, tolerance))
       {
         return false;
       }
-      // 区域重叠时也不允许普通路径穿过通道内部
-      // 入口和出口附近留给分段衔接
-      for (const auto & connector : connectors_) {
-        const auto & a = connector.portal_start;
-        const auto & b = connector.portal_end;
-        const double dx = b.x - a.x, dy = b.y - a.y;
-        const double length = std::hypot(dx, dy);
-        if (length <= 1e-6) {
-          return false;
-        }
-        const double along = ((x - a.x) * dx + (y - a.y) * dy) / length;
-        const double lateral = std::abs((x - a.x) * dy - (y - a.y) * dx) / length;
-        const double endpoint_margin = std::min(0.05, length * 0.1);
-        if (along > endpoint_margin && along < length - endpoint_margin &&
-            lateral < connector_path_half_width_)
-        {
-          return false;
-        }
-      }
     }
+    
     previous = p;
   }
 

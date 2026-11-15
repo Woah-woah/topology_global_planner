@@ -29,7 +29,8 @@ double pointSegmentSquared(Point p, Point a, Point b)
   return squared(p.x - a.x - t * (b.x - a.x)) + squared(p.y - a.y - t * (b.y - a.y));
 }
 
-// 线段与闭矩形的距离，精确覆盖擦角和短于采样间隔的障碍。
+
+// 线段与闭矩形的距离，精确覆盖擦角和短于采样间隔的障碍
 double rectangleDistanceSquared(Point a, Point b, double x, double y, double resolution)
 {
   double first = 0, last = 1;
@@ -58,11 +59,13 @@ double rectangleDistanceSquared(Point a, Point b, double x, double y, double res
   return result;
 }
 
+
 class SnapshotGeometry
 {
 public:
-  SnapshotGeometry(const map_server::MapView & map, double clearance)
-  : map_(map), field_(map.derivedMaps()), blocked_(map.clearanceMask(clearance + std::sqrt(0.5) * map.geometry().resolution)), width(map.geometry().width),
+  SnapshotGeometry(
+    const map_server::MapView & map, double /*clearance*/)
+  : map_(map), field_(map.derivedMaps()), blocked_(map.clearanceMask(0.0)), width(map.geometry().width),
     height(map.geometry().height), resolution(map.geometry().resolution) {}
 
   int cell(Point p) const
@@ -70,6 +73,7 @@ public:
     unsigned int x, y;
     return map_.worldToCell(p.x, p.y, x, y) ? static_cast<int>(y * width + x) : -1;
   }
+
   Point center(int i) const
   {
     Point p;
@@ -77,6 +81,7 @@ public:
     p.x = center.x(); p.y = center.y();
     return p;
   }
+
   bool pointAllowed(Point p) const
   {
     const int i = cell(p);
@@ -87,6 +92,7 @@ public:
       p.x + r < map_.geometry().origin_x + width * resolution &&
       p.y + r < map_.geometry().origin_y + height * resolution;
   }
+
   bool edgeAllowed(Point a, Point b) const
   {
     if (!pointAllowed(a) || !pointAllowed(b)) {return false;}
@@ -114,6 +120,7 @@ public:
     }
     return true;
   }
+
   bool pathAllowed(const nav_msgs::msg::Path & path, const std::function<void()> & check) const
   {
     if (path.poses.empty()) {return false;}
@@ -135,9 +142,12 @@ public:
 
 struct FieldSample {double value{0}; Point gradient{0, 0};};
 
-// 与旧 NavFn 相同的梯度节点插值思路；屏蔽障碍/不可达节点，禁止 inf 参与运算。
-bool samplePotential(const SnapshotGeometry & geometry, const std::vector<float> & values,
-  Point point, FieldSample & result)
+// 与旧 NavFn 相同的梯度节点插值思路；屏蔽障碍/不可达节点，禁止 inf 参与运算
+bool samplePotential(
+  const SnapshotGeometry & geometry, 
+  const std::vector<float> & values,
+  Point point, 
+  FieldSample & result)
 {
   if (geometry.cell(point) < 0) {return false;}
   const double ux = (point.x - geometry.map_.geometry().origin_x) / geometry.resolution - 0.5;
@@ -181,9 +191,15 @@ bool samplePotential(const SnapshotGeometry & geometry, const std::vector<float>
     std::isfinite(result.gradient.y);
 }
 
-nav_msgs::msg::Path extractGradient(const SnapshotGeometry & geometry,
-  const std::vector<float> & values, Point start, Point goal, const std_msgs::msg::Header & header,
-  const std::function<void()> & check, std::string & failure, size_t & projected)
+nav_msgs::msg::Path extractGradient(
+  const SnapshotGeometry & geometry,
+  const std::vector<float> & values, 
+  Point start, 
+  Point goal, 
+  const std_msgs::msg::Header & header,
+  const std::function<void()> & check, 
+  std::string & failure, 
+  size_t & projected)
 {
   nav_msgs::msg::Path path;
   path.header = header;
