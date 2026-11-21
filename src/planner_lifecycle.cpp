@@ -179,6 +179,13 @@ TopologyPlan TopologyGlobalPlanner::plan(const geometry_msgs::msg::PoseStamped &
     throw std::runtime_error("栅格规划器尚未初始化");
   }
 
+  grid_planner_->beginRequest();
+  struct RequestScope
+  {
+    grid::GridPlanner & planner;
+    ~RequestScope() {planner.endRequest();}
+  } scope{*grid_planner_};
+
   cancel_checker_ = cancel_checker ? std::move(cancel_checker) : []() {
     return false;
   };

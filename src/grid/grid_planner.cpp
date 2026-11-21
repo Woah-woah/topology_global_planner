@@ -259,6 +259,59 @@ nav_msgs::msg::Path extractGradient(
 }
 }  // namespace
 
+// 地图快照和几何视图一起拥有，确保逐段复用时引用始终有效。
+struct GridPlanner::PreparedMap
+{
+  PreparedMap(
+    const map_server::MapView & snapshot, 
+    double clearance,
+    const std::function<void()> & check)
+  : map(snapshot), geometry(map, clearance)
+  {
+    const auto field = map.derivedMaps();
+    const size_t count = map.geometry().size();
+    costs.resize(count);
+    walkable.assign(count, 0);
+    
+    for (size_t i = 0; i < count; ++i) {
+      if ((i & 1023) == 0) {
+        check();
+      }
+      
+      const float d = field->distance_field.data[i];
+      
+      if (!std::isfinite(d) || d < 0) {
+        throw std::runtime_error("距离场含无效或负数距离，拒绝用于搜索");
+      }
+      
+      // 硬掩码与软代价独立；不可通行格不参与传播，仍提供有限的占位代价。
+      const float cost = field->costmap.data[i];
+      costs[i] = std::isfinite(cost) ? cost : 1.0f;
+      const auto p = geometry.center(i);
+      walkable[i] = geometry.pointAllowed(p) && geometry.edgeAllowed(p, p);
+    }
+  }
+
+  map_server::MapView map;
+  SnapshotGeometry geometry;
+  std::vector<float> costs;
+  std::vector<uint8_t> walkable;
+};
+
+GridPlanner::~GridPlanner() = default;
+
+void GridPlanner::beginRequest()
+{
+  endRequest();
+  request_map_ = std::make_unique<map_server::MapView>(*costmap_);
+}
+
+void GridPlanner::endRequest()
+{
+  prepared_.reset();
+  request_map_.reset();
+}
+
 GridPlanner::GridPlanner(map_server::MapView * costmap, const std::string & global_frame,
   rclcpp::Clock::SharedPtr clock, Options options)
 : costmap_(costmap), global_frame_(global_frame), clock_(std::move(clock)), options_(options)
@@ -279,36 +332,47 @@ nav_msgs::msg::Path GridPlanner::plan(const geometry_msgs::msg::PoseStamped & st
       return std::chrono::duration<double, std::milli>(Clock::now() - time).count();
     };
   diagnostics_ = PlanningDiagnostics();
+  // 独立调用在返回或异常时释放；分段调用由顶层请求作用域负责释放。
+  struct StandaloneScope
+  {
+    GridPlanner & planner;
+    bool standalone;
+    ~StandaloneScope() {if (standalone) {planner.endRequest();}}
+  } scope{*this, !request_map_};
   const auto check = [&]() {
       if (cancelled && cancelled()) {throw std::runtime_error("规划已取消、超时或使用的地图快照已过期");}
     };
   check();
   if (start.header.frame_id != global_frame_ || goal.header.frame_id != global_frame_)
   {throw std::invalid_argument("栅格规划的起点或目标点坐标系与地图不一致");}
-  const map_server::MapView map(*costmap_);
-  const auto field = map.derivedMaps();
-  if (!map.ready() || !field) {throw std::runtime_error("缺少与当前地图配套的浮点距离场");}
-  const SnapshotGeometry geometry(map, options_.clearance_radius);
-  const int width = geometry.width, height = geometry.height;
-  const size_t count = static_cast<size_t>(width) * height;
-  if (width < 3 || height < 3 || field->distance_field.data.size() != count || field->fused_obstacles.data.size() != count)
+  if (!request_map_) {prepared_.reset();}
+  const auto & snapshot = request_map_ ? *request_map_ : *costmap_;
+  const auto field = snapshot.derivedMaps();
+  if (!snapshot.ready() || !field) {throw std::runtime_error("缺少与当前地图配套的浮点距离场");}
+  const auto & dimensions = snapshot.geometry();
+  const size_t count = dimensions.size();
+  if (dimensions.width < 3 || dimensions.height < 3 ||
+    field->distance_field.data.size() != count || field->fused_obstacles.data.size() != count)
   {throw std::runtime_error("当前地图快照的尺寸或距离场数据无效");}
   Point begin{start.pose.position.x, start.pose.position.y};
   Point end{goal.pose.position.x, goal.pose.position.y};
-  const int source = geometry.cell(begin), target = geometry.cell(end);
+  const auto cell = [&](Point point) {
+      unsigned int x, y;
+      return snapshot.worldToCell(point.x, point.y, x, y) ?
+        static_cast<int>(y * dimensions.width + x) : -1;
+    };
+  const int source = cell(begin), target = cell(end);
   if (source < 0 || target < 0) {throw std::runtime_error("起点或目标点超出地图范围");}
-  std::vector<float> costs(count), potential(count, INF);
-  std::vector<uint8_t> walkable(count, 0), closed(count, 0);
-  for (size_t i = 0; i < count; ++i) {
-    if ((i & 1023) == 0) {check();}
-    const float d = field->distance_field.data[i];
-    if (!std::isfinite(d) || d < 0) {throw std::runtime_error("距离场含无效或负数距离，拒绝用于搜索");}
-    // 硬掩码与软代价独立；不可通行格不参与传播，仍提供有限的占位代价。
-    const float cost = field->costmap.data[i];
-    costs[i] = std::isfinite(cost) ? cost : 1.0f;
-    const auto p = geometry.center(i);
-    walkable[i] = geometry.pointAllowed(p) && geometry.edgeAllowed(p, p);
+  if (!prepared_) {
+    prepared_ = std::make_unique<PreparedMap>(snapshot, options_.clearance_radius, check);
   }
+  const auto & geometry = prepared_->geometry;
+  const auto & map = prepared_->map;
+  const int width = geometry.width, height = geometry.height;
+  const auto & costs = prepared_->costs;
+  const auto & walkable = prepared_->walkable;
+  std::vector<float> potential(count, INF);
+  std::vector<uint8_t> closed(count, 0);
   if (!walkable[source] || !geometry.edgeAllowed(begin, geometry.center(source)))
   {throw StartBlocked(start);}
   const double tolerance = policy == GoalPolicy::EXACT ? 0 : options_.tolerance;

@@ -52,6 +52,12 @@ public:
 
   GridPlanner(map_server::MapView * costmap, const std::string & global_frame,
     rclcpp::Clock::SharedPtr clock, Options options);
+  ~GridPlanner();
+
+  // 仅由一次顶层请求持有，结束（含异常）即释放；不缓存势场或拓扑回调。
+  void beginRequest();
+  void endRequest();
+
   nav_msgs::msg::Path plan(const geometry_msgs::msg::PoseStamped & start,
     const geometry_msgs::msg::PoseStamped & goal, GoalPolicy goal_policy,
     std::function<bool()> cancel_checker, PathValidator topology_valid = {});
@@ -63,5 +69,9 @@ private:
   rclcpp::Clock::SharedPtr clock_;
   Options options_;
   PlanningDiagnostics diagnostics_;
+
+  struct PreparedMap;
+  std::unique_ptr<PreparedMap> prepared_;
+  std::unique_ptr<map_server::MapView> request_map_;
 };
 }  // namespace topology_global_planner::grid

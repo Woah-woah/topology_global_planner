@@ -43,12 +43,11 @@ EikonalField propagateEikonal(int width, int height, double resolution,
   std::vector<uint8_t> accepted(count, 0), fixed(count, 0);
   struct Entry
   {
-    double priority;
     float value;
     int index;
     bool operator>(const Entry & other) const
     {
-      if (priority != other.priority) {return priority > other.priority;}
+      if (value != other.value) {return value > other.value;}
       return index > other.index;
     }
   };
@@ -74,7 +73,7 @@ EikonalField propagateEikonal(int width, int height, double resolution,
         !std::isfinite(value) || value < 0) {throw std::invalid_argument("Invalid Eikonal boundary");}
       if (fixed[i] && value >= result.values[i]) {return;}
       result.values[i] = value; fixed[i] = 1;
-      queue.push({value, value, i});
+      queue.push({value, i});
     };
   if (boundary.empty()) {initialize(seed, 0);}
   else {for (const auto & entry : boundary) {initialize(entry.first, entry.second);}}
@@ -90,7 +89,7 @@ EikonalField propagateEikonal(int width, int height, double resolution,
       if (value < result.values[next]) {
         result.values[next] = value;
         ++result.updates;
-        queue.push({value, value, next});
+        queue.push({value, next});
       }
     });
   }
