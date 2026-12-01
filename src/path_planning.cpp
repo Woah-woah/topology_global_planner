@@ -24,10 +24,12 @@ void TopologyGlobalPlanner::setYaw(geometry_msgs::msg::PoseStamped & pose, doubl
   pose.pose.orientation.w = q.w();
 }
 
+
 nav_msgs::msg::Path TopologyGlobalPlanner::makeInnerPlannerPath(
   const geometry_msgs::msg::PoseStamped & start,
   const geometry_msgs::msg::PoseStamped & goal,
-  grid::GoalPolicy goal_policy, grid::GridPlanner::PathValidator topology_valid)
+  grid::GoalPolicy goal_policy, 
+  grid::GridPlanner::PathValidator topology_valid)
 {
   if (!grid_planner_) {
     throw std::runtime_error("GridPlanner is not initialized");
@@ -64,9 +66,16 @@ nav_msgs::msg::Path TopologyGlobalPlanner::makeInnerPlannerPath(
     // 保留容差内的可达终点
     // 直接改回原目标可能落入障碍
     path.poses.back().pose.orientation = goal.pose.orientation;
+
+    if (path.poses.size() == 1 && path.poses.front().pose != start.pose)
+    {
+      path.poses.insert(path.poses.begin(), start);
+    }
   }
+
   return path;
 }
+
 
 // 将输入位姿统一到规划坐标系
 geometry_msgs::msg::PoseStamped TopologyGlobalPlanner::normalizePoseFrame(

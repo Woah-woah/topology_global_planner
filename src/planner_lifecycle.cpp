@@ -243,6 +243,7 @@ TopologyPlan TopologyGlobalPlanner::plan(const geometry_msgs::msg::PoseStamped &
   }
 
   const auto goal_region = findRegion(goal_global.pose.position.x, goal_global.pose.position.y);
+  
   if (start_region.empty() || goal_region.empty()) {
     throw std::runtime_error("起点或目标点不在任何拓扑区域内");
   }
